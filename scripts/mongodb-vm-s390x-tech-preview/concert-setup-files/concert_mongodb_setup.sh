@@ -31,6 +31,9 @@
 #   CATALOG_NAME         [MongoDB Catalog]  must match the title inside the catalog file
 #   APP_PREFIX           [production_]  the profile is linked to the application whose name starts
 #                                       with this (created when the cluster is imported)
+#   TENANT_NAMESPACE     [discovered] namespace of the MongoDB VMs (the tenant ID). Discovered with
+#                                       `oc get virtualmachines -A -l mongodb-vm/member-index`.
+#                                       Must resolve to exactly one namespace unless set here.
 #   PROFILE_TITLE        [MongoDB Sovereign Profile]  letters, digits, space - _ . only, max 128
 #   PROFILE_DESCRIPTION  [MongoDB sovereign compliance profile]
 #   PROFILE_VERSION      [1.0.0]
@@ -55,6 +58,7 @@ VALIDATION_FILE="${VALIDATION_FILE:-component-validation-mongodb.json}"
 CATALOG_NAME="${CATALOG_NAME:-MongoDB Catalog}"
 APP_PREFIX="${APP_PREFIX:-production_}"
 PROFILE_TITLE="${PROFILE_TITLE:-MongoDB Sovereign Profile}"
+ENVIRONMENT="${ENVIRONMENT:-}"
 PROFILE_DESCRIPTION="${PROFILE_DESCRIPTION:-MongoDB sovereign compliance profile}"
 PROFILE_VERSION="${PROFILE_VERSION:-1.0.0}"
 UPLOAD_RETRIES="${UPLOAD_RETRIES:-6}"
@@ -100,6 +104,20 @@ fi
 [ -n "$CONCERT_API_KEY" ] || die "an API key is required (create one in the Concert UI)"
 
 cd "$FILES_DIR" || die "cannot cd to $FILES_DIR"
+
+# ---------- tenant namespace (where the MongoDB VMs are deployed) ----------
+# The VMs run in the tenant namespace, which is the tenant ID. Find it from the
+# MongoDB VirtualMachines on this cluster. Set TENANT_NAMESPACE to skip discovery.
+if [ -z "${TENANT_NAMESPACE:-}" ]; then
+  command -v oc >/dev/null 2>&1 || die "oc is required to find the MongoDB VM namespace (or set TENANT_NAMESPACE)"
+  TENANT_NS_LIST=$(oc get virtualmachines -A -l mongodb-vm/member-index \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u | sed '/^$/d')
+  TENANT_NS_COUNT=$(printf '%s\n' "$TENANT_NS_LIST" | grep -c .)
+  [ "$TENANT_NS_COUNT" -eq 1 ] || die "found $TENANT_NS_COUNT namespace(s) with MongoDB VMs, expected 1. Check that oc is logged in to this cluster, or set TENANT_NAMESPACE=<namespace>"
+  TENANT_NAMESPACE="$TENANT_NS_LIST"
+fi
+echo "Tenant namespace (MongoDB VMs): $TENANT_NAMESPACE"
+
 
 # ---------- helpers ----------
 fetch_catalogs() {   # prints the catalog list as a JSON array
@@ -261,3 +279,35 @@ if [ "$FAIL" -eq 0 ]; then
 else
   die "some items are missing - see above"
 fi
+
+# ---------- 6. generate the workflow for the UI ----------
+# Reads the component UUIDs from the definition files that were just uploaded and
+# writes ISCF_MONGODB_Control_Workflow.json with them, so the customer can import
+# it into Concert without any manual UUID entry.
+log "6/6 Generating the workflow file for the Concert UI"
+WF_TEMPLATE="$SCRIPT_DIR/ISCF_MONGODB_Control_Workflow.template.json"
+WF_OUT="$SCRIPT_DIR/ISCF_MONGODB_Control_Workflow.json"
+[ -f "$WF_TEMPLATE" ] || die "workflow template not found: $WF_TEMPLATE"
+
+SW_UUID=$(jq -r '."component-definition".components[0].uuid' "$FILES_DIR/$SOFTWARE_FILE")
+VAL_UUID=$(jq -r '."component-definition".components[0].uuid' "$FILES_DIR/$VALIDATION_FILE")
+[ -n "$SW_UUID" ] && [ "$SW_UUID" != null ] || die "no component uuid found in $SOFTWARE_FILE"
+[ -n "$VAL_UUID" ] && [ "$VAL_UUID" != null ] || die "no component uuid found in $VALIDATION_FILE"
+
+python3 - "$WF_TEMPLATE" "$WF_OUT" "$SW_UUID" "$VAL_UUID" "$TENANT_NAMESPACE" "$PROFILE_TITLE" "$ENVIRONMENT" <<'PYEOF' || die "could not generate workflow file"
+import json, sys
+src, dst, sw, val, ns, profile, env = sys.argv[1:8]
+raw = open(src).read().replace("__SOFTWARE_UUID__", sw).replace("__VALIDATION_UUID__", val)
+wf = json.loads(raw)
+inputs = {v["name"]: v for v in wf["variables"] if v.get("isInput")}
+inputs["mongodb_namespace"]["value"] = json.dumps(ns)
+inputs["profile_name"]["value"] = json.dumps(profile)
+inputs["environment"]["value"] = json.dumps(env)
+with open(dst, "w") as f:
+    json.dump(wf, f, indent=2)
+PYEOF
+ok "workflow written: $WF_OUT"
+ok "software component uuid:   $SW_UUID"
+ok "validation component uuid: $VAL_UUID"
+echo "    Import this file into Concert: Workflows -> Import"
+
