@@ -58,10 +58,9 @@ TLS_VERIFY="${TARGET_REGISTRY_TLS_VERIFY:-true}"
 [[ -n "$ROOT" ]] || fail "TARGET_REGISTRY_ROOT is not set"
 [[ -n "${REDHAT_USERNAME:-}" ]] || fail "REDHAT_USERNAME is not set"
 [[ -n "${REDHAT_PASSWORD:-}" ]] || fail "REDHAT_PASSWORD is not set"
-if (( ! DRY_RUN )); then
-  [[ -n "${TARGET_REGISTRY_USERNAME:-}" ]] || fail "TARGET_REGISTRY_USERNAME is not set"
-  [[ -n "${TARGET_REGISTRY_PASSWORD:-}" ]] || fail "TARGET_REGISTRY_PASSWORD is not set"
-fi
+# The target login is needed for --dry-run too: oc-mirror reads the destination to plan the copy.
+[[ -n "${TARGET_REGISTRY_USERNAME:-}" ]] || fail "TARGET_REGISTRY_USERNAME is not set"
+[[ -n "${TARGET_REGISTRY_PASSWORD:-}" ]] || fail "TARGET_REGISTRY_PASSWORD is not set"
 [[ "$TLS_VERIFY" == "true" ]] || log "WARNING: TLS verification of the BYO registry is disabled"
 
 WORK_DIR="$(pwd)/mce-odf-mirror-work"
@@ -75,7 +74,7 @@ login() {   # <registry> <user> <password> <tls-verify>
   log "Logged in to $1"
 }
 login registry.redhat.io "$REDHAT_USERNAME" "$REDHAT_PASSWORD" true
-(( DRY_RUN )) || login "${ROOT%%/*}" "$TARGET_REGISTRY_USERNAME" "$TARGET_REGISTRY_PASSWORD" "$TLS_VERIFY"
+login "${ROOT%%/*}" "$TARGET_REGISTRY_USERNAME" "$TARGET_REGISTRY_PASSWORD" "$TLS_VERIFY"
 
 # ----------------------------- ImageSetConfigurations ------------------------
 # MCE (rh-seed): same targetCatalog as mcsp, so the catalog lands at <root>/redhat/redhat-operator-index
@@ -92,7 +91,7 @@ mirror:
           channels:
             - name: stable-2.10
               minVersion: 2.10.0
-              maxVersion: 2.10.6
+              maxVersion: 2.10.8
 EOF
 
 # ODF (rh-storage): <root>/redhat/redhat-operator-index-odf
