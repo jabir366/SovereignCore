@@ -135,17 +135,7 @@ if [[ -z "$SPOKE_KUBECONFIG" && ( -z "$SPOKE_API" || -z "$SPOKE_TOKEN" ) && "$AS
 fi
 
 # ---------------------------------------------------------------------------
-# Step 1 — Fetch Quay CA cert (always re-fetch, never reuse a cached file)
-#
-# Always re-fetch even if a cached file exists: the registry hostname may be
-# the same across hubs (e.g. same Quay FQDN pattern) but the TLS cert changes
-# when the hub is rebuilt. A stale cached cert causes user-ca-bundle to contain
-# the wrong CA and blocks klusterlet image pulls.
-#
-# We extract only the ROOT CA (last cert in the -showcerts chain). Storing the
-# leaf or intermediate cert instead causes TLS handshake failures: the node
-# cannot verify the chain, Quay rejects the auth exchange, and the kubelet
-# reports "unauthorized" even though the pull-secret credentials are correct.
+# Step 1 — Fetch Quay Root CA cert from registry
 # ---------------------------------------------------------------------------
 log "Step 1: Fetching Quay root CA cert from ${QUAY_REGISTRY}"
 
@@ -170,18 +160,9 @@ QUAY_AUTH=$(echo -n "${QUAY_USER}:${QUAY_PASSWORD}" | base64 | tr -d '\n')
 ok "Quay credentials formatted for pull secret"
 
 # ---------------------------------------------------------------------------
-# Step 2b — Remove stale ImageDigestMirrorSet entries from previous hub runs
-#
-# setup-tenant.sh may have been run against a different hub previously, leaving
-# IDMS objects whose mirrors point at the old hub's Quay registry.  Those stale
-# mirrors silently redirect image pulls to the wrong (unreachable) registry,
-# causing "unauthorized" or connection-refused errors even when the pull-secret
-# and CA bundle are correct for the current hub.
-#
-# Strategy: scan every IDMS on the spoke; delete any whose mirror list contains
-# a "quay-enterprise" hostname that is NOT the current QUAY_REGISTRY.
+# Step 2b — Remove stale ImageDigestMirrorSet entries from previous runs
 # ---------------------------------------------------------------------------
-log "Step 2b: Removing stale ImageDigestMirrorSet entries from previous hub runs"
+log "Step 2b: Removing stale ImageDigestMirrorSet entries from previous runs"
 
 if spoke get imagedigestmirrorset &>/dev/null 2>&1; then
   STALE_IDMS=$(spoke get imagedigestmirrorset -o json 2>/dev/null | python3 -c "
@@ -218,18 +199,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 2c — Mirror the ACM/MCE addon images to the hub Quay
-#
-# The klusterlet addons (work-manager, managed-serviceaccount, cluster-proxy,
-# config-policy-controller, governance-policy-framework) are pulled from
-# registry.redhat.io. The acm-service-broker replaces the spoke pull secret with
-# the hub Quay entry only, so there is no registry.redhat.io login on the nodes
-# and those pulls fail with "unauthorized". The images are mirrored to the hub
-# Quay by mirror-mce-odf.sh (MCE -> <quay>/multicluster-engine/...) and by
-# 'oc image mirror' (ACM -> <quay>/sovcloud/rhacm2/...).
-#
-# The set is deliberately NOT named sovcloud-idms-*, which is the acm-service-broker's
-# own prefix.
+# Step 2c — Create ImageDigestMirrorSet for ACM/MCE addon images
 # ---------------------------------------------------------------------------
 log "Step 2c: Creating ImageDigestMirrorSet for ACM/MCE addon images"
 
@@ -255,12 +225,6 @@ fi
 
 # ---------------------------------------------------------------------------
 # Step 3 — Merge Quay credentials into spoke cluster-wide pull secret
-#
-# If the spoke was previously registered to a different hub/registry, stale
-# entries for old registries may be present. This step:
-#   1. Removes any existing entry whose key contains "quay-enterprise" but is
-#      NOT the current QUAY_REGISTRY — i.e. credentials from an old hub.
-#   2. Adds/updates the entry for the current QUAY_REGISTRY.
 # ---------------------------------------------------------------------------
 log "Step 3: Updating spoke cluster-wide pull secret with Quay credentials"
 log "  Removing stale quay-enterprise entries from previous hubs (if any)"
@@ -282,7 +246,7 @@ with open('${TMP_SECRET}') as f:
 auths = data.setdefault('auths', {})
 
 # Remove stale entries: any quay-enterprise registry that is NOT the current one.
-# These are leftovers from setup-tenant.sh runs against a different hub.
+# These are leftovers from configure-tenant-cluster.sh runs against a different hub.
 stale = [k for k in list(auths.keys())
          if 'quay-enterprise' in k and k != '${QUAY_REGISTRY}']
 for k in stale:
@@ -329,13 +293,7 @@ fi
 log "Step 5: Adding Quay CA to cluster-wide user-ca-bundle and image config"
 CA_CONTENT=$(cat "${QUAY_CA_CERT_FILE}")
 
-# Always replace the CA bundle with only the current hub's CA.
-# Appending is wrong when the spoke was previously connected to a different hub:
-# the old hub's CA stays in the bundle and causes no immediate harm, but the
-# fingerprint check below would skip the update even when the new CA is absent,
-# because it matches against the first cert only (openssl x509 reads one cert).
-# Replace-not-append is safe: the only CA needed here is the one that signs the
-# current hub's Quay wildcard cert.
+# Always replace the CA bundle with only the current hub's CA
 TMP_BUNDLE=$(mktemp /tmp/ca-bundle-XXXXXX.crt)
 echo "${CA_CONTENT}" > "$TMP_BUNDLE"
 spoke create configmap user-ca-bundle \
@@ -357,7 +315,7 @@ ok "image.config.openshift.io/cluster configured"
 # ---------------------------------------------------------------------------
 echo ""
 echo "======================================================="
-echo " setup-tenant.sh completed successfully"
+echo " configure-tenant-cluster.sh completed successfully"
 echo "======================================================="
 echo ""
 echo " Quay registry       : ${QUAY_REGISTRY}"

@@ -2,11 +2,11 @@
 # MongoDB VM-level compliance checks (the 12 SSH checks from ISCF_MONGODB_Control_Workflow).
 # Runs ON the MongoDB VM. Prints PASS/FAIL per check and a total.
 #
-#   Inside the VM:      bash vm_checks_standalone.sh            (as cloud-user, like Concert)
-#                       SUDO=1 bash vm_checks_standalone.sh     (as root, to compare)
+#   Inside the VM:      bash vm_checks.sh            (as cloud-user, like Concert)
+#                       SUDO=1 bash vm_checks.sh     (as root, to compare)
 #   From the cluster host (no copy onto the VM needed):
 #     virtctl ssh -n mongodb-vm -i /root/mdb_key cloud-user@vmi/mongodb-byop-s390x-0 \
-#        --command "bash -s" < vm_checks_standalone.sh
+#        --command "bash -s" < vm_checks.sh
 #
 # Pass rule: a check passes only if its output has a "Result : PASS" line and no "Result : FAIL".
 # A check that errors without printing a verdict (e.g. a missing python module) counts as FAIL.

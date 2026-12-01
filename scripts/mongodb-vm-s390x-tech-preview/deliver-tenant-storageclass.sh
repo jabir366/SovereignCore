@@ -254,6 +254,12 @@ hash_cmd() {
 CH=$(printf '%s' "$CLUSTER" | hash_cmd | cut -c1-10)
 PL="${SC_POLICY}-on-${CH}"
 ISO_PL="tsc-isolation-on-${CH}"
+
+# If placement name exceeds 63 characters (with -decision-N suffix), safely hash the policy part
+if [ $(( ${#PL} + 9 )) -gt 63 ]; then
+  SC_POLICY_HASH=$(printf '%s' "$SC_POLICY" | hash_cmd | cut -c1-10)
+  PL="sc-${SC_POLICY_HASH}-on-${CH}"
+fi
 [ $(( ${#PL} + 9 )) -le 63 ] || die "placement name '$PL' is too long (limit 63 with '-decision-N')"
 
 # ---------------------------------------------------------------------------
