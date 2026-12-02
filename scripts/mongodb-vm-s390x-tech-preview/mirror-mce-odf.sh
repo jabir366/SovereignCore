@@ -2,23 +2,18 @@
 # =============================================================================
 # mirror-mce-odf.sh
 #
-# Mirrors multicluster-engine (MCE, incl. klusterlet images) and ODF
-# (incl. ocs-client / cephcsi / rook / rhceph) from registry.redhat.io into a
-# bring-your-own (BYO) registry, the same way "Purple with Enclave" does it for
-# its landing zone: oc-mirror v2, catalog filtered to the Enclave-pinned
-# versions, no architecture filter (full multi-arch manifest lists are copied).
-#
-# Use when the install does NOT go through Enclave (BYO), e.g. for the MongoDB
-# on VM tech preview.
+# Mirrors MCE and ODF operator catalogs plus extra images into the target
+# registry with oc-mirror v2. MCE/ODF are skipped if already present; the extra
+# images (ose-cli, fluentd, ee-minimal) are always mirrored. See sovcore-utils/scripts-index.md.
 #
 # Usage: mirror-mce-odf.sh [--dry-run] [--apply]
 #   --dry-run  oc-mirror --dry-run only; nothing is pushed
 #   --apply    oc apply the generated IDMS/ITMS/CatalogSource to the current cluster
 #
 # Environment (credentials are never taken as arguments):
-#   TARGET_REGISTRY_ROOT         BYO push root, e.g. byo.example.com:8443/sovcloud
-#   TARGET_REGISTRY_USERNAME     BYO registry user
-#   TARGET_REGISTRY_PASSWORD     BYO registry password
+#   TARGET_REGISTRY_ROOT         push root, e.g. registry.example.com:8443/sovcloud
+#   TARGET_REGISTRY_USERNAME     target registry user
+#   TARGET_REGISTRY_PASSWORD     target registry password
 #   REDHAT_USERNAME              registry.redhat.io user
 #   REDHAT_PASSWORD              registry.redhat.io password
 #   TARGET_REGISTRY_TLS_VERIFY   true (default) | false  (self-signed lab registries only)
@@ -34,6 +29,10 @@ ODF_VERSION="4.20.7-rhodf"
 ODF_PACKAGES="odf-operator odf-dependencies odf-csi-addons-operator rook-ceph-operator
   ocs-operator recipe mcg-operator odf-prometheus-operator ocs-client-operator
   cephcsi-operator odf-external-snapshotter-operator"
+# Images used by the MongoDB VM chart (hooks, DaemonSet, compliance checks); always mirrored
+EXTRA_IMAGES="registry.redhat.io/openshift4/ose-cli:latest
+  registry.redhat.io/openshift-logging/fluentd-rhel9:latest
+  registry.redhat.io/ansible-automation-platform/ee-minimal-rhel9:2.18.9-3"
 
 DRY_RUN=0; APPLY=0
 for arg in "$@"; do
@@ -61,7 +60,7 @@ TLS_VERIFY="${TARGET_REGISTRY_TLS_VERIFY:-true}"
 # The target login is needed for --dry-run too: oc-mirror reads the destination to plan the copy.
 [[ -n "${TARGET_REGISTRY_USERNAME:-}" ]] || fail "TARGET_REGISTRY_USERNAME is not set"
 [[ -n "${TARGET_REGISTRY_PASSWORD:-}" ]] || fail "TARGET_REGISTRY_PASSWORD is not set"
-[[ "$TLS_VERIFY" == "true" ]] || log "WARNING: TLS verification of the BYO registry is disabled"
+[[ "$TLS_VERIFY" == "true" ]] || log "WARNING: TLS verification of the target registry is disabled"
 
 WORK_DIR="$(pwd)/mce-odf-mirror-work"
 mkdir -p "$WORK_DIR"
@@ -112,9 +111,26 @@ EOF
   printf '        - name: odr-cluster-operator\n        - name: odr-hub-operator\n'
 } > "$WORK_DIR/odf.yaml"
 
+# Extras (ose-cli, fluentd, ee-minimal): always mirrored
+{
+  printf 'kind: ImageSetConfiguration\napiVersion: mirror.openshift.io/v2alpha1\nmirror:\n  additionalImages:\n'
+  for i in $EXTRA_IMAGES; do printf '    - name: %s\n' "$i"; done
+} > "$WORK_DIR/extras.yaml"
+
 # ----------------------------- Mirror ----------------------------------------
-mirror() {   # <name> <suffix>
-  local name="$1" suffix="$2" ws="$WORK_DIR/$1" f out
+APPLIED_ANY=0   # set when at least one mirror run generated cluster resources
+
+present() {   # <image-ref in target registry>; true when it already exists there
+  podman manifest inspect --authfile "$AUTH_FILE" --tls-verify="$TLS_VERIFY" \
+    "docker://$1" >/dev/null 2>&1
+}
+
+mirror() {   # <name> <suffix> [<marker image in target; skip the run if it exists>]
+  local name="$1" suffix="$2" marker="${3:-}" ws="$WORK_DIR/$1" f out
+  if [[ -n "$marker" ]] && present "$marker"; then
+    log "=== $name: $marker already present in target registry, skipping ==="
+    return 0
+  fi
   mkdir -p "$ws"
   local cmd=(oc-mirror --v2 --config "$WORK_DIR/$name.yaml" --workspace "file://$ws"
     --authfile "$AUTH_FILE" --dest-tls-verify="$TLS_VERIFY" --ignore-release-signature
@@ -124,6 +140,7 @@ mirror() {   # <name> <suffix>
   "${cmd[@]}" "docker://$ROOT"
 
   (( DRY_RUN )) && return 0
+  APPLIED_ANY=1
   # Prefix/suffix the generated resource names (same convention as mcsp mirror.sh)
   # so they cannot overwrite the IDMS/ITMS/CatalogSources of other mirror runs.
   out="$WORK_DIR/cluster-resources/$suffix"; mkdir -p "$out"
@@ -134,12 +151,16 @@ mirror() {   # <name> <suffix>
   done
 }
 
-mirror mce rh-seed
-mirror odf rh-storage
+CATALOG_TAG="${CATALOG##*:}"
+mirror mce    rh-seed    "$ROOT/redhat/redhat-operator-index:$CATALOG_TAG"
+mirror odf    rh-storage "$ROOT/redhat/redhat-operator-index-odf:$CATALOG_TAG"
+mirror extras rh-extras                                   # always mirrored
 
 # ----------------------------- Apply -----------------------------------------
 if (( DRY_RUN )); then
   log "Dry run finished; nothing was pushed."
+elif (( ! APPLIED_ANY )); then
+  log "No cluster resources generated; nothing to apply."
 elif (( APPLY )); then
   log "Applying cluster resources"
   oc apply -f "$WORK_DIR/cluster-resources" --recursive
