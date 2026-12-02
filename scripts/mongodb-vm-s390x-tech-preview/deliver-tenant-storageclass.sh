@@ -405,6 +405,12 @@ if [ "$REMOVE" = 1 ]; then
   [ -n "$SC_POLICY" ] || die "no Ready StorageDeliveryRequest with a StorageClass policy for $REG"
   PL="${SC_POLICY}-on-${CH}"
 
+  # If placement name exceeds 63 characters (with -decision-N suffix), safely hash the policy part
+  if [ $(( ${#PL} + 9 )) -gt 63 ]; then
+    SC_POLICY_HASH=$(printf '%s' "$SC_POLICY" | hash_cmd | cut -c1-10)
+    PL="sc-${SC_POLICY_HASH}-on-${CH}"
+  fi
+
   if [ "$DRY" = 1 ]; then
     echo "  [dry-run] would delete placementbinding and placement $PL in $NS"
   else
