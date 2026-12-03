@@ -4,7 +4,7 @@
 #
 # Mirrors MCE and ODF operator catalogs plus extra images into the target
 # registry with oc-mirror v2. MCE/ODF are skipped if already present; the extra
-# images (ose-cli, fluentd, ee-minimal) are always mirrored. See sovcore-utils/scripts-index.md.
+# images (ose-cli-rhel9, fluentd, ee-minimal) are always mirrored. See sovcore-utils/scripts-index.md.
 #
 # Usage: mirror-mce-odf.sh [--dry-run] [--apply]
 #   --dry-run  oc-mirror --dry-run only; nothing is pushed
@@ -30,8 +30,8 @@ ODF_PACKAGES="odf-operator odf-dependencies odf-csi-addons-operator rook-ceph-op
   ocs-operator recipe mcg-operator odf-prometheus-operator ocs-client-operator
   cephcsi-operator odf-external-snapshotter-operator"
 # Images used by the MongoDB VM chart (hooks, DaemonSet, compliance checks); always mirrored
-EXTRA_IMAGES="registry.redhat.io/openshift4/ose-cli:latest
-  registry.redhat.io/openshift-logging/fluentd-rhel9:latest
+EXTRA_IMAGES="registry.redhat.io/openshift4/ose-cli-rhel9:v4.20
+  registry.redhat.io/openshift-logging/fluentd-rhel9:v1.16.2-2
   registry.redhat.io/ansible-automation-platform/ee-minimal-rhel9:2.18.9-3"
 
 DRY_RUN=0; APPLY=0
@@ -111,7 +111,7 @@ EOF
   printf '        - name: odr-cluster-operator\n        - name: odr-hub-operator\n'
 } > "$WORK_DIR/odf.yaml"
 
-# Extras (ose-cli, fluentd, ee-minimal): always mirrored
+# Extras (ose-cli-rhel9, fluentd, ee-minimal): always mirrored
 {
   printf 'kind: ImageSetConfiguration\napiVersion: mirror.openshift.io/v2alpha1\nmirror:\n  additionalImages:\n'
   for i in $EXTRA_IMAGES; do printf '    - name: %s\n' "$i"; done

@@ -139,7 +139,7 @@ spec:
           emptyDir: {}
       containers:
         - name: label-ns
-          image: registry.redhat.io/openshift4/ose-cli:latest
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:v4.20
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

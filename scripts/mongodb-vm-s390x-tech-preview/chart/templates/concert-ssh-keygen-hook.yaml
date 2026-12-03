@@ -116,7 +116,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: keygen
-          image: registry.redhat.io/openshift4/ose-cli:latest
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:v4.20
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -292,7 +292,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: keyown
-          image: registry.redhat.io/openshift4/ose-cli:latest
+          image: registry.redhat.io/openshift4/ose-cli-rhel9:v4.20
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

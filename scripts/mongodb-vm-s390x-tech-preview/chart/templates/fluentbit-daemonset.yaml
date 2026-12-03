@@ -141,7 +141,7 @@ spec:
       containers:
         - name: fluent-bit
           ## Red Hat UBI-based Fluentd image from the certified catalog.
-          image: registry.redhat.io/openshift-logging/fluentd-rhel9:latest
+          image: registry.redhat.io/openshift-logging/fluentd-rhel9:v1.16.2-2
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
