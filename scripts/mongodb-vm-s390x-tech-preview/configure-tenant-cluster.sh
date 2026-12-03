@@ -10,6 +10,8 @@
 #      ACM/MCE addon images (registry.redhat.io/multicluster-engine and
 #      registry.redhat.io/rhacm2) to the hub Quay mirror, so the klusterlet addons
 #      can pull without a registry.redhat.io login on the spoke
+#      Also creates an ImageTagMirrorSet sending registry.redhat.io tag pulls to
+#      <quay>/sovcloud/<path> (images from mirror-chart-images.sh)
 #   4. Configures cluster-wide CA trust and OpenShift Virtualization (CDI) settings.
 #      Note: Per-namespace CDI secrets (quay-pull-secret) and CA ConfigMaps (quay-ca-bundle)
 #      are now automatically extracted and provisioned on-demand by the Helm chart's
@@ -213,7 +215,7 @@ spec:
   imageDigestMirrors:
   - source: registry.redhat.io/multicluster-engine
     mirrors:
-    - ${QUAY_REGISTRY}/multicluster-engine
+    - ${QUAY_REGISTRY}/sovcloud/multicluster-engine
   - source: registry.redhat.io/rhacm2
     mirrors:
     - ${QUAY_REGISTRY}/sovcloud/rhacm2
@@ -221,6 +223,43 @@ IDMSEOF
   ok "ImageDigestMirrorSet byop-acm-mce-digest-mirrors applied (multicluster-engine, rhacm2 -> ${QUAY_REGISTRY})"
 else
   warn "ImageDigestMirrorSet API not available — skipping addon image mirror"
+fi
+
+# ---------------------------------------------------------------------------
+# Step 2d — ImageTagMirrorSet: registry.redhat.io tag pulls -> hub Quay
+# ---------------------------------------------------------------------------
+log "Step 2d: Creating ImageTagMirrorSet for registry.redhat.io tag pulls"
+
+QUAY_PROXY_ORG="${QUAY_PROXY_ORG:-sovcloud}"
+if spoke get crd imagetagmirrorsets.config.openshift.io &>/dev/null; then
+  SHADOWING_PREFIXES=$(spoke get imagedigestmirrorset -o json 2>/dev/null | python3 -c "
+import sys, json
+for i in json.load(sys.stdin).get('items', []):
+    for m in i.get('spec', {}).get('imageDigestMirrors', []):
+        s = m.get('source', '')
+        if s.startswith('registry.redhat.io/'):
+            print(s[len('registry.redhat.io/'):])
+" 2>/dev/null | grep -vxE 'multicluster-engine|rhacm2' | sort -u || true)
+  {
+    cat <<ITMSEOF
+apiVersion: config.openshift.io/v1
+kind: ImageTagMirrorSet
+metadata:
+  name: byop-quay-redhat-tag-mirrors
+spec:
+  imageTagMirrors:
+  - source: registry.redhat.io
+    mirrors:
+    - ${QUAY_REGISTRY}/${QUAY_PROXY_ORG}
+ITMSEOF
+    for prefix in ${SHADOWING_PREFIXES}; do
+      printf '  - source: registry.redhat.io/%s\n    mirrors:\n    - %s/%s/%s\n' \
+        "${prefix}" "${QUAY_REGISTRY}" "${QUAY_PROXY_ORG}" "${prefix}"
+    done
+  } | spoke apply -f -
+  ok "ImageTagMirrorSet byop-quay-redhat-tag-mirrors applied (registry.redhat.io -> ${QUAY_REGISTRY}/${QUAY_PROXY_ORG})"
+else
+  warn "ImageTagMirrorSet API not available — skipping registry.redhat.io tag mirror"
 fi
 
 # ---------------------------------------------------------------------------
