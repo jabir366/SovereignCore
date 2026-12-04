@@ -81,7 +81,7 @@ QUAY_CA_CERT_FILE="/tmp/quay-ca-${SAFE_REG_NAME}.crt"
 # oc context is used after the user confirms it.
 #   SPOKE_KUBECONFIG, OR both SPOKE_API + SPOKE_TOKEN
 SPOKE_KUBECONFIG="${SPOKE_KUBECONFIG:-}"   # e.g. /root/.kube/spoke.kubeconfig
-SPOKE_API="${SPOKE_API:-}"                 # e.g. https://api.ocpz-standard-5.xxx:6443
+SPOKE_API="${SPOKE_API:-}"                 # e.g. https://api.spoke.example.com:6443
 SPOKE_TOKEN="${SPOKE_TOKEN:-}"             # cluster-admin token on spoke
 
 # ---------------------------------------------------------------------------

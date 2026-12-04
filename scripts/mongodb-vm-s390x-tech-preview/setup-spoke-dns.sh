@@ -9,10 +9,10 @@
 #   ./setup-spoke-dns.sh --help
 #
 # Example:
-#   ./setup-spoke-dns.sh --domain api.ocpz-cp4d4-std.tt.testing --ip 10.17.100.50
+#   ./setup-spoke-dns.sh --domain api.spoke.example.com --ip 198.51.100.50
 #
 # What it does:
-#   1. Derives the zone from HOSTNAME_FQDN (e.g. ocpz-cp4d4-std.tt.testing).
+#   1. Derives the zone from HOSTNAME_FQDN (e.g. spoke.example.com).
 #   2. Creates/updates ConfigMap 'gori-dns-zone-<zone>' in namespace 'gori-dns'.
 #   3. Projects the ConfigMap into deployment 'coredns-gori'.
 #   4. Upserts ACM 'dns-hub-only-policy' (scoped strictly to 'local-cluster' only)
@@ -40,13 +40,13 @@ Configures Hub-native DNS resolution for an imported spoke cluster.
 
 Options:
   -d, --domain <FQDN>   Fully qualified hostname to add (required),
-                        e.g. api.ocpz-cp4d4-std.tt.testing
+                        e.g. api.spoke.example.com
   -i, --ip <IPV4>       IPv4 address the hostname (and *.apps) resolves to (required),
-                        e.g. 10.17.100.50
+                        e.g. 198.51.100.50
   -h, --help            Show this help text and exit
 
 Example:
-  $0 --domain api.ocpz-cp4d4-std.tt.testing --ip 10.17.100.50
+  $0 --domain api.spoke.example.com --ip 198.51.100.50
 USAGE
 }
 
