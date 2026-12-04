@@ -23,7 +23,7 @@ The chart is deployed by the Sovereign Core catalog broker (`byop-broker`); it i
 | `diskImage.sourcePVCNamespace` | Namespace of the pre-existing PVC to clone | `""` |
 | `diskImage.pullSecret` | Secret containing registry credentials for CDI | `""` |
 | `diskImage.certConfigMap` | ConfigMap containing the registry CA certificate for TLS verification | `""` |
-| `diskImage.storageClassName` | StorageClass for the VM boot PVC (must support RWO block on s390x) | `ocs-storagecluster-ceph-rbd-virtualization` |
+| `diskImage.storageClassName` | StorageClass for the VM boot PVC (auto-defaults to tenant-isolated `ceph-rbd-<tenant-id>`) | `""` |
 | `diskImage.diskSizeGi` | VM boot disk size in GiB | `25` |
 | `vm.cpuCores` | Number of vCPU cores | `2` |
 | `vm.memoryGi` | Memory allocation in GiB | `4` |
