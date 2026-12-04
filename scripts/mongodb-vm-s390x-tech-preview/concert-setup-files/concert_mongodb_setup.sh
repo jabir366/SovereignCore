@@ -31,9 +31,9 @@
 #   CATALOG_NAME         [MongoDB Catalog]  must match the title inside the catalog file
 #   APP_PREFIX           [production_]  the profile is linked to the application whose name starts
 #                                       with this (created when the cluster is imported)
-#   TENANT_NAMESPACE     [discovered] namespace of the MongoDB VMs (the tenant ID). Discovered with
-#                                       `oc get virtualmachines -A -l mongodb-vm/member-index`.
-#                                       Must resolve to exactly one namespace unless set here.
+#   TENANT_NAMESPACE     [discovered] namespace of the MongoDB VMs (the tenant ID). Discovered
+#                                       from BYOP service requests (byoprequests.byop.cloud.ibm.com).
+#   MONGODB_INSTANCE_NAME [discovered] instance name (e.g. s390x-mongovm, vault-mongovm)
 #   PROFILE_TITLE        [MongoDB Sovereign Profile]  letters, digits, space - _ . only, max 128
 #   PROFILE_DESCRIPTION  [MongoDB sovereign compliance profile]
 #   PROFILE_VERSION      [1.0.0]
@@ -105,18 +105,108 @@ fi
 
 cd "$FILES_DIR" || die "cannot cd to $FILES_DIR"
 
-# ---------- tenant namespace (where the MongoDB VMs are deployed) ----------
-# The VMs run in the tenant namespace, which is the tenant ID. Find it from the
-# MongoDB VirtualMachines on this cluster. Set TENANT_NAMESPACE to skip discovery.
+# ---------- tenant namespace & instance discovery ----------
+# Discovers deployed MongoDB VM instances and tenant namespaces (tenant IDs)
+# from BYOP service requests (byoprequests.byop.cloud.ibm.com).
+# Set TENANT_NAMESPACE to skip discovery.
+
+INSTANCE_NAME="${MONGODB_INSTANCE_NAME:-}"
+INSTANCE_ID="${MONGODB_INSTANCE_ID:-}"
+CLUSTER_TARGET="${CLUSTER_TARGET:-}"
+
 if [ -z "${TENANT_NAMESPACE:-}" ]; then
-  command -v oc >/dev/null 2>&1 || die "oc is required to find the MongoDB VM namespace (or set TENANT_NAMESPACE)"
-  TENANT_NS_LIST=$(oc get virtualmachines -A -l mongodb-vm/member-index \
-    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' 2>/dev/null | sort -u | sed '/^$/d')
-  TENANT_NS_COUNT=$(printf '%s\n' "$TENANT_NS_LIST" | grep -c .)
-  [ "$TENANT_NS_COUNT" -eq 1 ] || die "found $TENANT_NS_COUNT namespace(s) with MongoDB VMs, expected 1. Check that oc is logged in to this cluster, or set TENANT_NAMESPACE=<namespace>"
-  TENANT_NAMESPACE="$TENANT_NS_LIST"
+  log "Discovering deployed MongoDB instances and tenant namespaces from BYOP service requests..."
+  
+  DISCOVERY_JSON=""
+  if command -v oc >/dev/null 2>&1; then
+    DISCOVERY_JSON=$(python3 - <<'PYEOF' 2>/dev/null || true
+import json, subprocess
+
+def run_cmd(cmd):
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8)
+        if res.returncode == 0:
+            return res.stdout
+    except Exception:
+        pass
+    return ""
+
+results = []
+seen = set()
+
+# Query BYOP Request CRDs on Control Plane
+byop_out = run_cmd(["oc", "get", "byoprequests.byop.cloud.ibm.com", "-A", "-o", "json"])
+if not byop_out:
+    byop_out = run_cmd(["oc", "get", "byoprequests", "-A", "-o", "json"])
+
+if byop_out:
+    try:
+        data = json.loads(byop_out)
+        for item in data.get("items", []):
+            meta = item.get("metadata", {})
+            spec = item.get("spec", {})
+            overrides = spec.get("overrides", {}) or {}
+            prod = spec.get("productId", "") or overrides.get("productId", "")
+            name = meta.get("name", "")
+            
+            if "mongo" not in prod.lower() and "mongo" not in name.lower():
+                continue
+                
+            ns = spec.get("tenantId") or spec.get("namespace") or overrides.get("tenantId") or overrides.get("namespaceOverride")
+            inst_id = overrides.get("instanceId", name)
+            inst_name = overrides.get("instanceName", inst_id)
+            cluster = spec.get("clusterTarget") or overrides.get("clusterTarget", "")
+            
+            key = (ns, inst_name, cluster)
+            if ns and key not in seen:
+                seen.add(key)
+                results.append({
+                    "namespace": ns,
+                    "instance_name": inst_name,
+                    "instance_id": inst_id,
+                    "cluster": cluster,
+                    "app_name": f"byoprequest/{name}"
+                })
+    except Exception:
+        pass
+
+print(json.dumps(results))
+PYEOF
+)
+  fi
+
+  NDEPS=$(echo "$DISCOVERY_JSON" | jq 'length' 2>/dev/null || echo 0)
+
+  if [ "$NDEPS" -eq 1 ]; then
+    TENANT_NAMESPACE=$(echo "$DISCOVERY_JSON" | jq -r '.[0].namespace')
+    [ -z "$INSTANCE_NAME" ] && INSTANCE_NAME=$(echo "$DISCOVERY_JSON" | jq -r '.[0].instance_name // empty')
+    [ -z "$INSTANCE_ID" ] && INSTANCE_ID=$(echo "$DISCOVERY_JSON" | jq -r '.[0].instance_id // empty')
+    [ -z "$CLUSTER_TARGET" ] && CLUSTER_TARGET=$(echo "$DISCOVERY_JSON" | jq -r '.[0].cluster // empty')
+    ok "discovered MongoDB deployment: tenant '$TENANT_NAMESPACE', instance '$INSTANCE_NAME' on cluster '$CLUSTER_TARGET'"
+  elif [ "$NDEPS" -gt 1 ]; then
+    echo "    Several MongoDB VM deployments found on the control plane:"
+    echo "$DISCOVERY_JSON" | jq -r 'to_entries[] | "      \(.key + 1)) Tenant: \(.value.namespace) | Instance: \(.value.instance_name) | Cluster: \(.value.cluster) (\(.value.app_name))"'
+    read -r -p "    Pick the MongoDB deployment to use [1-$NDEPS]: " DCHOICE
+    if [[ "$DCHOICE" =~ ^[0-9]+$ ]] && [ "$DCHOICE" -ge 1 ] && [ "$DCHOICE" -le "$NDEPS" ]; then
+      IDX=$((DCHOICE - 1))
+      TENANT_NAMESPACE=$(echo "$DISCOVERY_JSON" | jq -r ".[$IDX].namespace")
+      [ -z "$INSTANCE_NAME" ] && INSTANCE_NAME=$(echo "$DISCOVERY_JSON" | jq -r ".[$IDX].instance_name // empty")
+      [ -z "$INSTANCE_ID" ] && INSTANCE_ID=$(echo "$DISCOVERY_JSON" | jq -r ".[$IDX].instance_id // empty")
+      [ -z "$CLUSTER_TARGET" ] && CLUSTER_TARGET=$(echo "$DISCOVERY_JSON" | jq -r ".[$IDX].cluster // empty")
+      ok "selected deployment: tenant '$TENANT_NAMESPACE', instance '$INSTANCE_NAME' on cluster '$CLUSTER_TARGET'"
+    else
+      die "invalid choice '$DCHOICE'"
+    fi
+  else
+    printf '    Could not auto-discover MongoDB VM deployment via oc.\n'
+    read -r -p "    Enter the Tenant ID / Namespace for the MongoDB VMs: " TENANT_NAMESPACE
+    [ -n "$TENANT_NAMESPACE" ] || die "tenant namespace cannot be empty"
+  fi
 fi
+
 echo "Tenant namespace (MongoDB VMs): $TENANT_NAMESPACE"
+[ -n "$INSTANCE_NAME" ] && echo "MongoDB instance name:         $INSTANCE_NAME"
+[ -n "$CLUSTER_TARGET" ] && echo "Target spoke cluster:          $CLUSTER_TARGET"
 
 
 # ---------- helpers ----------
@@ -294,15 +384,24 @@ VAL_UUID=$(jq -r '."component-definition".components[0].uuid' "$FILES_DIR/$VALID
 [ -n "$SW_UUID" ] && [ "$SW_UUID" != null ] || die "no component uuid found in $SOFTWARE_FILE"
 [ -n "$VAL_UUID" ] && [ "$VAL_UUID" != null ] || die "no component uuid found in $VALIDATION_FILE"
 
-python3 - "$WF_TEMPLATE" "$WF_OUT" "$SW_UUID" "$VAL_UUID" "$TENANT_NAMESPACE" "$PROFILE_TITLE" "$ENVIRONMENT" <<'PYEOF' || die "could not generate workflow file"
+python3 - "$WF_TEMPLATE" "$WF_OUT" "$SW_UUID" "$VAL_UUID" "$TENANT_NAMESPACE" "$PROFILE_TITLE" "$ENVIRONMENT" "$INSTANCE_NAME" <<'PYEOF' || die "could not generate workflow file"
 import json, sys
 src, dst, sw, val, ns, profile, env = sys.argv[1:8]
+inst_name = sys.argv[8] if len(sys.argv) > 8 else ""
+
 raw = open(src).read().replace("__SOFTWARE_UUID__", sw).replace("__VALIDATION_UUID__", val)
+if inst_name:
+    raw = raw.replace("__MONGODB_INSTANCE_NAME__", inst_name)
 wf = json.loads(raw)
 inputs = {v["name"]: v for v in wf["variables"] if v.get("isInput")}
-inputs["mongodb_namespace"]["value"] = json.dumps(ns)
-inputs["profile_name"]["value"] = json.dumps(profile)
-inputs["environment"]["value"] = json.dumps(env)
+if "mongodb_namespace" in inputs:
+    inputs["mongodb_namespace"]["value"] = json.dumps(ns)
+if "profile_name" in inputs:
+    inputs["profile_name"]["value"] = json.dumps(profile)
+if "environment" in inputs:
+    inputs["environment"]["value"] = json.dumps(env)
+if inst_name and "mongodb_instance_name" in inputs:
+    inputs["mongodb_instance_name"]["value"] = json.dumps(inst_name)
 with open(dst, "w") as f:
     json.dump(wf, f, indent=2)
 PYEOF
