@@ -1,21 +1,7 @@
 #!/usr/bin/env bash
 # configure-tenant-cluster.sh
 #
-# Onboards a fresh OCP spoke cluster as a BYOP tenant for MongoDB EA on s390x.
-# Does the following:
-#   1. Fetches the Quay CA cert from the hub registry
-#   2. Merges Quay credentials into the spoke cluster-wide pull secret
-#      (openshift-config/pull-secret) so nodes can pull OCM/klusterlet images
-#   3. Creates a cluster-wide IDMS (ImageDigestMirrorSet) that redirects the
-#      ACM/MCE addon images (registry.redhat.io/multicluster-engine and
-#      registry.redhat.io/rhacm2) to the hub Quay mirror, so the klusterlet addons
-#      can pull without a registry.redhat.io login on the spoke
-#      Also creates an ImageTagMirrorSet sending registry.redhat.io tag pulls to
-#      <quay>/sovcloud/<path> (images from mirror-chart-images.sh)
-#   4. Configures cluster-wide CA trust and OpenShift Virtualization (CDI) settings.
-#      Note: Per-namespace CDI secrets (quay-pull-secret) and CA ConfigMaps (quay-ca-bundle)
-#      are now automatically extracted and provisioned on-demand by the Helm chart's
-#      pre-sync hook (namespace-label-hook.yaml), requiring zero manual namespace preparation.
+# This must be run as a pre-import step, BEFORE the cluster is imported.
 #
 # Run this from a bastion that has oc access to the SPOKE cluster.
 #
