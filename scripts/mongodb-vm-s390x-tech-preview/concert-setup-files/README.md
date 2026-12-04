@@ -72,23 +72,22 @@ The script stops if the Concert URL or API key is missing.
 
 | Prompt | When | What to enter |
 |---|---|---|
-| Pick the application | more than one `production_*` application exists | The number of the application for this cluster |
+| Pick the MongoDB deployment | more than one MongoDB deployment exists on the control plane | The number corresponding to the tenant namespace, instance, and cluster |
+| Pick the application | more than one `production_*` application exists in Concert | The number of the application for this cluster |
 
-## Tenant namespace
+## Tenant namespace & instance discovery
 
-The MongoDB VMs run in the tenant namespace, which is the tenant ID. The script finds it with:
+The MongoDB VMs run in the tenant namespace, which is the tenant ID. When run on the **x86 control plane (Hub cluster)**, the script automatically queries **BYOP Service Broker Requests** (`oc get byoprequests.byop.cloud.ibm.com -A`):
+
+- If **1 deployment** is found, it is automatically selected.
+- If **multiple deployments** exist across spoke clusters, the script presents an interactive numbered picker.
+- If none are found, the script prompts for the Tenant ID / Namespace.
+
+To skip auto-discovery, export the variable beforehand:
 
 ```bash
-oc get virtualmachines -A -l mongodb-vm/member-index
+export TENANT_NAMESPACE=<namespace>
 ```
-
-The script stops if it finds zero or more than one namespace. In that case, set the namespace explicitly:
-
-```bash
-TENANT_NAMESPACE=<namespace>
-```
-
-Discovery needs `oc` logged in to the cluster that runs the MongoDB VMs. Set `TENANT_NAMESPACE` to skip discovery, for example when running from a machine that has no `oc` access.
 
 ## Run
 
