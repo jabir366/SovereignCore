@@ -205,6 +205,9 @@ spec:
   - source: registry.redhat.io/rhacm2
     mirrors:
     - ${QUAY_REGISTRY}/sovcloud/rhacm2
+  - source: ${QUAY_REGISTRY}/multicluster-engine
+    mirrors:
+    - ${QUAY_REGISTRY}/sovcloud/multicluster-engine
 IDMSEOF
   ok "ImageDigestMirrorSet byop-acm-mce-digest-mirrors applied (multicluster-engine, rhacm2 -> ${QUAY_REGISTRY})"
 else
